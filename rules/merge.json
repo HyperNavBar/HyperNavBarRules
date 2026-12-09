@@ -1,0 +1,19 @@
+{
+  "name": "社区规则源",
+  "dataVersion": "261031",
+  "modules": "HyperNavBar_config",
+  "modifyApps": "modifyApps",
+  "NBIRules": {
+    "cn.walmart.app": {
+      "name": "沃尔玛",
+      "enable": true,
+      "hookExcluded": false,
+      "navBarVisibility": "default",
+      "activityRules": {
+        "cn.walmart.app.MainActivity": {
+          "style": "view"
+        }
+      }
+    }
+  }
+}
