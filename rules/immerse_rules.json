@@ -1,6 +1,6 @@
 {
   "name": "社区规则源",
-  "dataVersion": "261031",
+  "dataVersion": "261209",
   "modules": "HyperNavBar_config",
   "modifyApps": "modifyApps",
   "NBIRules": {
@@ -227,6 +227,17 @@
         "cn.unipus.cloud.my.student.mvvm.view.activity.UserInfoDetailActivity": {
           "style": "color",
           "color": "#FFFFFFFF"
+        }
+      }
+    },
+    "cn.walmart.app": {
+      "name": "沃尔玛",
+      "enable": true,
+      "hookExcluded": false,
+      "navBarVisibility": "default",
+      "activityRules": {
+        "cn.walmart.app.MainActivity": {
+          "style": "view"
         }
       }
     },
