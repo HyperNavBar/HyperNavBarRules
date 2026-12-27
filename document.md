@@ -48,11 +48,11 @@ Pull Request 前建议在本地进行验证，提交时确保已填写 [更新�
 
 # 工作原理
 
-本项目维护的规则文件用于 [HyperNavBar](https://github.com/HyperNavBar/HyperNavBar) 应用，通过替换系统内的导航栏沉浸规则配置文件来实现优化。
+本项目维护的规则文件用于 [HyperNavBar](https://github.com/HyperNavBar/HyperNavBar) 应用，用于优化应用导航栏（小白条）的沉浸表现：HyperOS 4.x 由模块在运行期注入并覆盖合并官方规则；HyperOS 4.0 以下（2.2 / 3.0 / 3.3）通过 Root 替换系统内的导航栏沉浸规则配置文件生效。
 
 自定义规则位于仓库内的 [rules/immerse_rules.json](/rules/immerse_rules.json)（社区规则源）。
 
-应用需要**同时订阅两个规则源**：
+规则源分为两个：
 
 - **官方规则源**（`backup/backup.json`，发版时作为 `official.json` 发布）— 系统原始配置，作为基础规则
 - **社区规则源**（`rules/immerse_rules.json`，发版时作为 `custom.json` 发布）— 自定义优化规则
@@ -133,8 +133,8 @@ Pull Request 前建议在本地进行验证，提交时确保已填写 [更新�
 
 > `hookExcluded` **默认 `true`**：默认不把模块注入第三方应用进程（不加入 LSPosed 作用域），避免被应用检测到 Hook。
 > - **生成时始终显式写出**：所有应用（含使用默认值的 `hookExcluded: true`）在规则文件生成/保存时都会显式写出该字段，不省略。因为旧版本应用默认值为 `false`，只有显式 `true` 才能让旧版本也不注入。
-> - 该字段只控制是否注入到**应用进程**，**不影响规则是否生效**——规则始终由 system_server 注入，对所有应用生效；只有需要应用进程内取色（非全屏 / 分屏采样）的应用才需要显式设为 `false`。
-> - 应用规则时按规则列表重写作用域：`hookExcluded: false` 的应用自动加入作用域；不在规则列表（含 `hookExcluded: true`）的应用自动移出，仅 system（系统框架）始终保留。
+> - 该字段只控制是否注入到**应用进程**，**不影响规则是否生效**——规则由 system_server 注入（HyperOS 4.x）或以 Root 写回系统规则文件（4.0 以下），对所有应用生效；只有需要应用进程内取色（非全屏 / 分屏采样）的应用才需要显式设为 `false`。
+> - 应用规则时按规则列表重写作用域：**仅在「强制生效」总开关开启时**，`hookExcluded: false` 的应用才自动加入作用域（已在作用域 / 申请记录中的不重复申请）；总开关关闭时不会为任何应用申请，不在规则列表中的应用自动移出（仅系统框架 system 始终保留）。需要应用进程内取色时请同时开启「强制生效」。
 
 > `navBarVisibility` **默认 `default`**：表示跟随模块功能页「手势提示线 → 全局默认适配模式」的设置。
 > - `alwaysShow` 始终显示；`autoHide` 应用切到前台 3 秒后自动隐藏（模块开启「触摸唤醒」后，触摸底部手势区域可再次显示 3 秒）；`alwaysHide` 始终隐藏。
@@ -204,7 +204,7 @@ Pull Request 前建议在本地进行验证，提交时确保已填写 [更新�
 
 #### viewRules（视图规则数组）
 
-- 暂不清楚具体效果，不建议使用
+- 系统解析后会随 `ActivityRuleInfo.viewRulesMap` 传入 `NavigationBarImmersiveController`，但控制器内具体消费逻辑尚未确认，不建议依赖
 
 | 字段名 | 类型 | 说明 |
 |--------|------|------|

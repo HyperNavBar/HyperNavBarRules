@@ -1,10 +1,12 @@
-# 小米澎湃 OS4「小白条沉浸」(NBI) 逆向分析报告
+# 小米澎湃 OS 4 / 3.3「小白条沉浸」(NBI) 逆向分析报告
 
-> 逆向对象：`miui-services.jar`（system_server 侧，`com.android.nbi` 包，14 个类）+ `miui-framework.jar`（应用进程侧，`com.android.internal.policy` + `android.app`）
+> 逆向对象：`miui-services.jar`（system_server 侧，`com.android.nbi` 包，14 个类）+ `miui-framework.jar`（应用进程侧，`com.android.internal.policy` + `android.app`）；第 8 节为 HyperOS 3.3 对照，第 9 节为修订记录与证据边界
 >
-> 方法：baksmali 2.5.2 反汇编为 smali 后逐类精读（无混淆）
+> 方法：baksmali 2.5.2 反汇编为 smali 后逐类精读（无混淆）；2026-12-27 修订使用归档的 `.analysis/nbi/*.jar` 与 jadx 1.5.1 单类反编译复核
 >
-> 产出：完整调用链、规则字段语义、与 HyperNavBarRules 仓库文档的差异对照
+> 产出：完整调用链、规则字段语义、与 HyperNavBar / HyperNavBarRules 适配文档的差异对照、按当前模块实现校正的版本适配结论
+>
+> 修订：2026-12-27（同步 3.1.0+ 规则挂载方案变更、修正默认值与契约确认状态、补充证据边界）
 
 ---
 
@@ -13,10 +15,12 @@
 1. [全景调用链](#一全景调用链)
 2. [服务端（system_server）](#二服务端system_server)
 3. [框架侧（应用进程）](#三框架侧应用进程)
-4. [与 HyperNavBarRules 仓库字段对照](#四与hypernavbarules仓库字段对照)
+4. [与 HyperNavBarRules 仓库字段对照](#四与hypernavbarules-仓库字段对照)
 5. [关键结论与疑点](#五关键结论与疑点)
 6. [常量与调试开关汇总](#六常量与调试开关汇总)
 7. [附录：逆向涉及文件清单](#七附录逆向涉及文件清单)
+8. [HyperOS 3.3（3.0.3XX）差异对照](#八hyperos-33-303xx差异对照)
+9. [修订记录与证据边界](#九修订记录与证据边界)
 
 ---
 
@@ -56,7 +60,7 @@ MiuiNBIController (system_server 内存规则)
    ▼ Binder: getSystemNBIRules(pkg) → Bundle{enable, versionCode, activityRules JSON}
 MiuiNBIManagerImpl (应用进程, 实现 MiuiNBIManagerStub)
    ├─ allowSystemOverride (manifest 属性) / 手势设置缓存 / disableVersionCode 判定
-   ▼ getActivityRuleInfo → ActivityRuleInfo (6 张 Map)
+   ▼ getActivityRuleInfo → ActivityRuleInfo (7 张 Map，含 viewRulesMap)
 NavigationBarImmersiveController (每窗口实例)
    ▼ 视图树分析 + 规则分发 + 颜色采样 (位图 / SF)
 DecorViewImmersiveImpl → PhoneWindow.mNavigationBarColor → 渲染
@@ -69,7 +73,7 @@ DecorViewImmersiveImpl → PhoneWindow.mNavigationBarColor → 渲染
 ### 1. MiuiNBIManagerService
 
 - `SERVICE_NAME = "miui_navigation_bar_immersive"`，标准 `SystemService`。
-- 提供静态 `isEnableNBIAllApp()` 全局开关。
+- 提供静态字段 `isEnableNBIAllApp`（默认 `false`）全局开关（2026-12-27 复核：字段而非方法）。
 - 启动时创建 `$Inner`（Binder 服务端，`IMiuiNBI.Stub`）与 `$Shell`（shell 命令）。
 
 ### 2. MiuiNBIManagerService$Inner（IMiuiNBI.Stub，Binder 服务端）
@@ -104,7 +108,7 @@ DecorViewImmersiveImpl → PhoneWindow.mNavigationBarColor → 渲染
 ### 4. MiuiNBIController（规则引擎）
 
 - 持有 `mNBIRules`（生效规则）与 `mCloudNBIRules`（云控规则）。
-- **`getSystemNBIRules(pkg)`** → `Bundle{ enable, versionCode(=disableVersionCode), activityRules(JSON 字符串) }`。
+- **`getSystemNBIRules(pkg)`** → `Bundle{ enable, versionCode(=disableVersionCode), activityRules(JSON 字符串) }`；`versionCode` 为字符串，无阈值时为空串（复核 `MiuiNBIController.getSystemNBIRules` 确认）。
 - `updateNBIFromCloud()` / `loadCloudNBIData()`：云控加载入口。
 - `isNBICloudConfigUpdate`：按模块名 `navigation_bar_immersive_application_config_new` 的 dataVersion 与 `mLastCloudConfigVersion` 比较。
 - `updateNBIRule(pkg, "RULE::PARAM", pw)`：按 `::` 分割的 shell 更新入口。
@@ -120,9 +124,11 @@ MiuiNBIRule
 └─ mActivityRules: Map<String, ActivityRule>   (key = Activity 类名)
    ActivityRule
    ├─ mode / color(Integer) / sfSamplingMode
-   ├─ dialogMode (默认 1) / popupMode (默认 1) / appNavColorDisabled (默认 0)
+   ├─ dialogMode / popupMode / appNavColorDisabled
    └─ viewRules: List<ViewRule>  (viewName / id)
 ```
+
+> **默认值（2026-12-27 复核）**：归档的 OS 4 `miui-services.jar` 中，`ActivityRule` 的 `dialogMode` / `popupMode` / `appNavColorDisabled` 为无显式初始化的 `int` 字段（Java 默认 `0`），解析代码 `parseActivityRule` 的 `optInt` 缺省值均为 `0`（`parseNBIRulesFromJSON` 的 jadx 输出存在控制流还原问题，但 `optInt(..., 0)` 指令可见，见第 9 节 9.2）；HyperOS 3.3 解析默认值为 `1`（原始对照结论，见 8.2）。HyperNavBar 模块 `RuleConverter` 生成规则时会显式写出 `dialogMode` / `popupMode`（缺省按 1）与 `appNavColorDisabled`（缺省 0），因此不受 4.0 解析默认值 `0` 影响。
 
 ### 6. MiuiParsingNBIRule（JSON 解析 + 云控/本地选择）
 
@@ -154,7 +160,7 @@ MiuiNBIManager.IS_NBI_ENABLE == true
 ### 8. MiuiNBIManagerImpl（实现 com.miui.nbi.MiuiNBIManagerStub）
 
 - **`init(context)`**：`MiuiNBIManager.getDefault().getSystemNBIRules(pkgName)`（Binder 到 system_server）→ 解析规则；监听全局设置 `force_fsg_nav_bar` / `hide_gesture_line`（静态缓存：`isFullScreenGestureNavCached()` / `isHideGestureLineCached()` / `refreshGestureStateFromSettings(ContentResolver)`）。
-- **`getActivityRuleInfo(context)`** → `ActivityRuleInfo`（含 6 张 Map：ruleType / color / dialog / popup / sf / appNavColorDisabled）→ 传给 NavigationBarImmersiveController 构造函数。
+- **`getActivityRuleInfo(context)`** → `ActivityRuleInfo`（7 张 Map：ruleType / color / dialog / popup / sf / appNavColorDisabled / `viewRulesMap`（`Map<String, List<ViewRule>>`）；2026-12-27 复核 `com.miui.nbi.MiuiNBIManagerStub$ActivityRuleInfo` 确认）→ 传给 NavigationBarImmersiveController 构造函数。
 - **`allowSystemOverride`**：读 manifest 属性 `android.window.PROPERTY_NAV_IMMERSIVE_ALLOW_SYSTEM_OVERRIDE`，为 **false 时禁用系统 NBI 覆盖**。
 - **disableVersionCode 判定**：`当前版本 <= disableVersionCode` → 禁用 NBI。
 - `registerColorSamplingListener` / `unregisterColorSamplingListener` 转发至 `IMiuiNBI`（system_server）。
@@ -164,7 +170,7 @@ MiuiNBIManager.IS_NBI_ENABLE == true
 #### 9.1 构造函数
 
 - 接收 `(DecorView, Context, windowType, windowingMode, ActivityRuleInfo)`。
-- 从 ActivityRuleInfo 取 6 张 Map 存入字段（见常量表）。
+- 从 ActivityRuleInfo 取规则查找表存入字段：`findValueForActivity` 使用 6 个 ruleType 对应的 Map（见常量表），另含 `viewRulesMap`（见 3.8 与第 9 节 9.1）。
 - 创建 **30×1 ARGB_8888 位图 + Canvas**（`BITMAP_SAMPLE_WIDTH=30`、`BITMAP_SAMPLE_HEIGHT=1`、`BITMAP_NAVZONE_OFFSET=2`）。
 - 记录 `mBarOriginColor`（窗口原始导航栏颜色）。
 - `mCompatScale` 来自 `ActivityThreadStub.get().getMiuiSizeCompatScale(1.0f)`（MIUI 尺寸兼容缩放）。
@@ -308,25 +314,24 @@ MiuiNBIManager.IS_NBI_ENABLE == true
 
 ## 四、与 HyperNavBarRules 仓库字段对照
 
-| 规则 JSON 字段 | 逆向语义 | 仓库 document.md | 一致性 |
+| 规则 JSON 字段 | 逆向语义 | 适配文档对照 | 一致性 |
 |---|---|---|---|
 | `mode` | 0=禁用、1=填色/采样、2=强制沉浸 | 一致 | ✅ |
 | `color` | mode=1 时的固定导航栏颜色（Integer，缺省走采样） | — | ✅ |
 | `sf_sampling_mode` | -1=禁 SF 采样、0=默认、1=强制 SF 采样 | — | ✅ |
-| `dialogMode` / `popupMode` | 0=禁用、1=默认、2=SF、3/4=浮动变体 | — | ✅ |
-| `appNavColorDisabled` | 1=禁用应用自定义导航栏颜色 | — | ✅ |
-| `viewRules` | 视图名/id 白名单（本版 Controller 主流程未直接消费，供底部视图识别） | — | ⚠️ |
-| `enable` / `enable31` | **取 OR** | 文档若写 AND 则不符 | ⚠️ 待核 |
-| **`disableVersionCode`** | **当前版本 ≤ 阈值 → 禁用 NBI**（即"旧版本禁用、新版本放开"） | 文档写"版本 ≥ 此值时禁用" | ❌ **方向相反** |
+| `dialogMode` / `popupMode` | 0=禁用、1=默认视图采样、2=SF 采样、3/4=浮动变体；**缺省解析值：3.3=1，4.0=0**（见 8.2） | 规则格式视为默认 1，HyperNavBar / 规则仓库生成时显式写出 | ✅（生成时补齐） |
+| `appNavColorDisabled` | 1=禁用应用自定义导航栏颜色 | 一致 | ✅ |
+| `viewRules` | 视图名/id 白名单；解析后经 `ActivityRuleInfo.viewRulesMap` 传给控制器，控制器内具体消费路径本次未复核（见 3.8 及第 9 节 9.2） | HyperNavBarRules `document.md` 已同步为「传入控制器、消费逻辑未确认」 | ⚠️ 未复核 |
+| `enable` / `enable31` | **取 OR**（`enable`、`enable31` 任一为 true 即启用） | HyperNavBar `docs/tutorial.md` 与 HyperNavBarRules `document.md` 均已写 OR | ✅ |
+| **`disableVersionCode`** | **当前版本 ≤ 阈值 → 禁用 NBI**（即"低版本禁用、高于阈值的版本才生效"） | HyperNavBar `docs/tutorial.md` / `docs/features.md` 与 HyperNavBarRules `document.md` 均为 `≤` | ✅ |
 
 ---
 
 ## 五、关键结论与疑点
 
-1. **disableVersionCode 语义与仓库文档相反**：
-   - 代码：`应用版本 <= disableVersionCode` → 禁用 NBI（意味着规则是"对低版本生效，高版本自动放开"）。
-   - 文档：`应用版本号 >= disableVersionCode` 时禁用规则。
-   - **若按文档生成规则会导致反生效，社区规则生成逻辑必须修正。**
+1. **disableVersionCode 语义（已与适配文档对齐）**：
+   - 代码：`应用版本 <= disableVersionCode` → 禁用 NBI（即低于或等于阈值的应用版本不启用规则，版本号高于阈值才生效）。
+   - 早期适配文档曾写作 `应用版本号 >= disableVersionCode` 时禁用（方向相反），现已统一修正为 `≤`：HyperNavBar `docs/tutorial.md`、`docs/features.md` 与 HyperNavBarRules `document.md` 均为 `≤`；规则仓库脚本仅透传该字段，不做方向转换。
 2. **NBI 的硬前置条件**：
    - 手势导航开启（`force_fsg_nav_bar` = true）且手势线未隐藏（`hide_gesture_line` = false）；
    - 全屏窗口（windowingMode == 1）；
@@ -334,8 +339,8 @@ MiuiNBIManager.IS_NBI_ENABLE == true
 3. **应用可自禁**：
    - manifest 属性 `android.window.PROPERTY_NAV_IMMERSIVE_ALLOW_SYSTEM_OVERRIDE = false`；
    - 应用自设 edge-to-edge（`mEdgeToEdgeEnforced`）。
-4. **SF 采样是"系统合成器级"能力**：经 `CompositionSamplingListener` 注册到 SurfaceFlinger，按 10 个采样点周期回传颜色——这是"跟随内容变色"（视频/WebView 底部）的实现基础；本地位图采样（30×1 位图）是兜底路径。
-5. **`com.miui.nbi` 接口包不在两个 jar 中**（`MiuiNBIManagerStub`、`IMiuiNBI`、`MiuiNBIManager` 属独立 API 构件，本报告契约均从使用侧推导，签名可靠）。
+4. **SF 采样是"系统合成器级"能力**：经 `CompositionSamplingListener` 注册到 SurfaceFlinger，按 10 个采样点周期回传颜色——这是"跟随内容变色"（视频/WebView 底部）的实现基础；本地位图采样（30×1 位图）是兜底路径。2026-12-27 复核：`android.view.CompositionSamplingListener` 的 `registerPixelColorListener(IBinder, int, int[], SamplingListenerArgs)` / `unregisterPixelColorListener(IBinder)` 为 MIUI 像素取色扩展，直接走 native 注册与回调（见第 9 节 9.1）。
+5. **`com.miui.nbi` 契约已在归档样本中核验**：`IMiuiNBI` / `MiuiNBIManager` / `MiuiNBIManagerStub`（含 `ActivityRuleInfo`、`ViewRule`）位于归档 `.analysis/nbi/framework.jar` 的 `classes6.dex`；`android.view.CompositionSamplingListener` 位于同 jar `classes4.dex`，`android.gui.SamplingListenerArgs` 位于 `classes2.dex`。`miui-framework.jar` 侧的 `NavigationBarImmersiveController` 等实现类与 `ColorMathUtils` / `ApplicationBottomViewCheckUtil` / `ViewAnalysisResult` 未归档，仍沿用原始反汇编结论或调用侧推断（见第 9 节 9.1、9.2）。
 6. **云控优先**：`/data/system/cloudFeature_...json` 与本地 `/system_ext/etc/nbi/...json` 按版本比较择优加载；shell `update` 命令可强制刷新。
 7. **规则数据在进程内缓存**：`getSystemNBIRules` 仅在应用进程初始化（ActivityThreadImpl Miui Feature Init）时拉取一次；shell enable/disable 提示"重启应用生效"与此一致。
 
@@ -361,6 +366,8 @@ MiuiNBIManager.IS_NBI_ENABLE == true
 | `persist.navcolor.grey_scale_method` | "luma" | 灰度计算方法 |
 | `persist.navcolor.num_grey_scale_level` | 3 | 灰度分段数 |
 | `persist.navcolor.trace` / `viewcheck` / `viewfind` / `debug.draw_view_tree` / `sf_color` | false | 调试日志开关 |
+
+> 另：`persist.miui.nbi_enable`（默认 `true`）对应 `com.miui.nbi.MiuiNBIManager.IS_NBI_ENABLE`（框架侧桩开关）——为 `false` 时 `MiuiNBIManagerStub.sInstance` 退回空实现（2026-12-27 复核，见第 9 节 9.1）。
 
 ### 6.2 位图采样常量
 
@@ -407,11 +414,91 @@ MiuiNBIManager.IS_NBI_ENABLE == true
 | `com/android/internal/policy/MiuiNBIManagerImpl.smali` | MiuiNBIManagerStub 实现：init / getActivityRuleInfo / allowSystemOverride / 手势设置缓存 |
 | `android/app/ActivityThreadImpl.smali` | 进程初始化（NBI preInit 入口，约 1584-1595 行） |
 
-### 未包含
+### 未归档与已复核（2026-12-27 复核）
 
-- `com.miui.nbi.*`（`MiuiNBIManagerStub`、`IMiuiNBI`、`MiuiNBIManager`、`ActivityRuleInfo`）—— 独立 API 构件，不在两个 jar 内。
-- `CompositionSamplingListener` / `SamplingListenerArgs` / `ColorMathUtils` / `ColorResult` / `ApplicationBottomViewCheckUtil` / `ViewAnalysisResult` —— 位于 framework 其他模块，本报告从调用侧推断其契约。
+- **已在归档 `.analysis/nbi/framework.jar` 中确认**：`com.miui.nbi.IMiuiNBI` / `MiuiNBIManager` / `MiuiNBIManagerStub`（含 `ActivityRuleInfo`、`ViewRule`）位于 `classes6.dex`；`android.view.CompositionSamplingListener` 位于 `classes4.dex`；`android.gui.SamplingListenerArgs` 位于 `classes2.dex`。因此「`com.miui.nbi.*` 不在两个 jar 内、契约靠调用侧推断」仅适用于原始样本；归档样本中可直接核验，签名见第 9 节 9.1。
+- **仍未归档 / 未复核**：`miui-framework.jar` 中的 `NavigationBarImmersiveController`、`DecorViewImmersiveImpl`、`MiuiNBIManagerImpl`、`ActivityThreadImpl` 等实现类不在归档 jar 内，相关分析沿用原始 smali 精读结论；`ColorMathUtils`、`ApplicationBottomViewCheckUtil`、`ViewAnalysisResult` 及 `ColorResult` 的类定义未归档（`miui-services.jar` 中存在 `ColorResult` 引用），仍按调用侧推断处理。
 
 ---
 
-*报告生成：基于 baksmali 2.5.2 反汇编结果逐类精读；所有行号对应 smali 文件。*
+## 八、HyperOS 3.3（3.0.3XX）差异对照
+
+对另一份 OS3.3 的 `miui-framework.jar` / `miui-services.jar`（jadx 反编译）与 OS4 逐类对照后确认：
+**两者的 NBI 类结构与绝大多数方法签名一致，Header 可直接复用，仅少数实现在版本间不同。**
+
+### 8.1 一致（Hook 可直接依赖）
+
+- 服务端：`com.android.nbi.MiuiNBIController.getSystemNBIRules(String)` 仍返回
+  `Bundle{ enable, versionCode, activityRules }`（键名不变；但规则注入自 3.1.0 起仅在 4.x 安装，见 8.3）。
+- 控制器（`NavigationBarImmersiveController`）：
+  `startFindAndUpdateNavigationBarColor(boolean)`、`handleSFColorCollected(int[])`、`enableSFSampling()`、
+  `updateNavigationBarColor(boolean,int)`、`isNavBarHidden()`、`setNavigationBarForceImmersive()`、
+  `registerSFSamplingListener()`、`findValueForActivity(int,String,int)`；
+  字段 `mWindowingMode` / `mContext` / `mSFSamplingEnabled` / `mSFSamplingRegistered` / `mDecorView`。
+  > 注意 `findValueForActivity` 实为 **三参** `(ruleType, activityClassName, defaultValue)`，早期文档按单参描述有误。
+- 生命周期桥接：`DecorViewImmersiveImpl.onAttachedToWindow(DecorView, Context)`、`isVirtualDisplay(Context)`、
+  字段 `mNavigationBarImmersiveController`。
+- `MiuiNBIManagerImpl.init(Context)`、`isNBIEnable(Context)`、`getActivityRuleInfo(Context)`、字段 `mIsNBIEnable`。
+- 颜色来源常量、Cloud/Custom 规则常量、`persist.navcolor.*` 系统属性集一致。
+
+### 8.2 差异（已用版本分支适配）
+
+| 项 | HyperOS 3.3（3.0.3XX） | HyperOS 4.0 |
+|---|---|---|
+| 手势导航判定 | `NavigationBarImmersiveController.isFullScreenGestureNav(Context)` / `isHideGestureLine(Context)`（构造与设置变化时调用，写入 `mIsFullScreenGestureNav` / `mIsHideGestureLine` 字段） | `MiuiNBIManagerImpl.isFullScreenGestureNavCached()` / `isHideGestureLineCached()`（静态缓存） |
+| `onAttachedToWindow` 准入 | 先判 `Flags.navigationBarImmersivePolicy()` 与 `ComputilityLevel.getComputilityLevel() >= NORMAL`，再判 `isNBIEnable` | 移除上述两项，直接判 `isNBIEnable` |
+| 控制器生命周期 | 有 `onWindowVisibilityChanged(int)` 转发 | 去掉该转发，新增 `onPause()`；创建后调用 `setActivityState(1)` |
+| 默认浮动模式 | `dialogMode` / `popupMode` 解析默认值 `1`（原始对照） | 默认值 `0`（2026-12-27 归档 `miui-services.jar` 复核：`ActivityRule` 字段为无显式初始化的 `int`，`parseActivityRule` / `parseNBIRulesFromJSON` 的 `optInt` 缺省为 0） |
+| `init` 副作用 | `isNBIEnable` / `getActivityRuleInfo` 内部会调 `init` | 不再内部 `init`；`init` 成功时注册手势设置 `ContentObserver` |
+| 灰度/混合算法 | `ColorMathUtils` 灰度与混合实现略有出入 | 略有不同（不影响 Hook 接口） |
+
+### 8.3 适配结论（按当前实现，2026-12-27 复核）
+
+> 3.1.0 起规则挂载方案调整：原结论中「3.3 同样使用规则注入与残留清理、其余 Hook 直接复用无需分支」已不适用，以本节为准。实现见 `hook/.../nbi/NbiHookSupport.kt`、`hook/.../nbi/*.kt`、`app/.../rules/RuleMountStrategy.kt`、`app/.../rules/RootApplier.kt`。
+
+- **版本门禁**：NBI 相关 Hook 统一要求沉浸支持版本（`NbiHookSupport.NBI_GATE` = `immersiveSupported`：HyperOS 3.3 / 4.0；判定统一由 `SystemVersion` 按主版本 + 版本号第三段百位计算，兼容 `OS3.3` 与 `OS3.0.3XX` 写法）；不满足时按 `HookSkippedException` 主动跳过（不安装、不记录失败）。
+- **规则挂载**：
+  - **HyperOS 4.x**：`NbiRuleInjectHook` 与 `NbiLegacyCleanupHook`（门禁 `NbiHookSupport.OS4_GATE`，仅 4.x）在 system_server 侧生效。规则注入以官方 `getSystemNBIRules` 返回的 Bundle 为基底，按活动覆盖合并模块载荷（模块优先），并强制 `enable=true`、清空 `versionCode`；残留清理先于注入执行，把 `.bak` 还原回规则文件并删除备份与标记文件。
+  - **HyperOS 3.3（以及 2.2 / 3.0）**：不安装上述两个 Hook。由 App 侧 `RootApplier` 以 Root 读取当前官方规则文件为基底（云控文件优先，回退 `/system_ext/etc/nbi/` 内置文件），合并后写回 `/data/system/cloudFeature_navigation_bar_immersive_rules_list.json`（2.2 为 `.xml`）。首次写入前保留 `.bak` 并写 `/data/system/HyperNavBarRules` 标记，随后执行 `cmd miui_navigation_bar_immersive update` 触发重载。写回时同样对模块涉及应用强制 `enable=true` 并移除 `disableVersionCode`，以等价实现「规则注入 / 忽略版本阈值」。因此 3.3 上应用规则需要 Root；4.x 规则由运行期注入挂载，无需 Root。
+- **强制生效系列（`NBI_GATE`，3.3 / 4.0 通用）**：
+  - `ForceGestureNavHook` 分版本：3.3 分支 Hook 控制器实例方法 `isFullScreenGestureNav(Context)` / `isHideGestureLine(Context)`；4.0 分支 Hook `MiuiNBIManagerImpl.isFullScreenGestureNavCached()` / `isHideGestureLineCached()`。
+  - `ForceNbiEnableHook` 分版本：两版本共用 `onAttachedToWindow` 补初始化逻辑；3.3 分支额外绕过 `Flags.navigationBarImmersivePolicy()` 与 `ComputilityLevel.getComputilityLevel() >= NORMAL` 准入判断（4.0 官方已移除这两项判断，无对应分支）。
+  - `ForceNbiInitHook`（`init` 后强制 `mIsNBIEnable=true`，对应「忽略版本阈值」中 `disableVersionCode` / `allowSystemOverride` 导致的禁用）、`ForceBypassE2eHook`、`ForceBypassVirtualDisplayHook`、`ForceShowNavHook`、`ForceFullscreenHook`：两版本共用同一实现，无需版本分支。
+- **手势提示线（SystemUI `GestureHandleHook`）**：不属于 NBI 规则 Hook，仅 HyperOS 4.0 安装（`isOs4` 门禁），3.3 及以下主动跳过；详见 `docs/features.md`。
+
+---
+
+## 九、修订记录与证据边界
+
+### 9.1 已复核的接口契约（2026-12-27）
+
+基于 HyperNavBar 工作区归档的 `.analysis/nbi/framework.jar`、`.analysis/nbi/miui-services.jar` 的 jadx 1.5.1 单类反编译：
+
+- **`com.miui.nbi.IMiuiNBI`**（AIDL，`DESCRIPTOR = "com.miui.nbi.IMiuiNBI"`）：事务 1 `getSystemNBIRules(String)`、事务 2 `registerColorSamplingListener(IBinder, int, int[], SamplingListenerArgs)`、事务 3 `unregisterColorSamplingListener(IBinder)`。
+- **`com.miui.nbi.MiuiNBIManager`**：`IS_NBI_ENABLE = SystemProperties.getBoolean("persist.miui.nbi_enable", true)`；静态 `getSystemNBIRules(pkgName)` 经 `ServiceManager.getService("miui_navigation_bar_immersive")` 取得 `IMiuiNBI` 后转发（服务为空时返回 `null`）。
+- **`com.miui.nbi.MiuiNBIManagerStub`**（接口）：`init(Context)`、`isNBIEnable(Context)`、`getDisableVersionCode()`（接口默认返回 `-1`）、`getActivityRuleInfo(Context)`、`registerColorSamplingListener(...)`、`unregisterColorSamplingListener(IBinder)`；`sInstance` 在 `IS_NBI_ENABLE = false` 时退回默认空实现。
+  - `ActivityRuleInfo` 共 **7 张 Map**：`ruleTypeMap`、`colorMap`、`viewRulesMap`（值 `List<ViewRule>`）、`dialogTypeMap`、`popupTypeMap`、`sfTypeMap`、`appNavColorDisabledMap`；`ViewRule` 字段 `viewName` / `iD`。
+- **`android.view.CompositionSamplingListener`**（MIUI 扩展，`framework.jar` `classes4.dex`）：常量 `LISTENER_PRIORITY_DEFAULT = 100`、`LISTENER_PRIORITY_GAME_AI = 200`、`LISTENER_PRIORITY_NAVBAR = 300`；`registerPixelColorListener(IBinder, int displayId, int[] samplingPixels, SamplingListenerArgs)` 校验 `displayId == 0`、`samplingPixels != null`、`args.tag` 非空后调用 native `nativeRegisterPixelColorListenerIBinder`；`unregisterPixelColorListener(IBinder)` 对应 native 注销；像素颜色回调为 `onPixelColorCollected(int[])`。
+- **`android.gui.SamplingListenerArgs`**（`Parcelable`，`framework.jar` `classes2.dex`）：字段 `tag`、`prio`（默认 `0`）、`miCompatScale`（默认 `0.0f`）、`activityName`；与服务端 `SamplingListenerArgs{ tag="NavBar", prio=300, miCompatScale, activityName }` 的使用一致。
+- **服务端复核**：`MiuiNBIManagerService$Inner.getSystemNBIRules` 对空包名或空 Bundle 返回 `null`；`MiuiNBIManagerService` 提供的是静态字段 `isEnableNBIAllApp`（默认 `false`）；`MiuiParsingNBIRule.loadEffectiveNBIRuleConfig` 在 `hasCloud && cloudVersion >= localVersion` 时选云控，否则本地，两者皆无时 `mAppliedConfigVersion = -1`。
+
+### 9.2 未复核项与证据边界
+
+- **样本版本信息缺失**：原文与归档资产均未记录 OS 4 / OS 3.3 样本的具体版本号、构建号、机型与提取时间；`.analysis/` 为 HyperNavBar 工作区的本地分析目录（被 `.gitignore` 忽略、未纳入版本库）。结论仅对归档样本与原始 smali 分析负责，不等同于对所有 4.0 / 3.3 构建号的保证。
+- **`miui-framework.jar` 侧实现类未归档**：`NavigationBarImmersiveController`、`DecorViewImmersiveImpl`、`MiuiNBIManagerImpl`、`ActivityThreadImpl` 不在 `.analysis/nbi/*.jar` 中，第 3 节与第 8 节中关于这些类的签名、字段与行为结论沿用原始 baksmali 精读，本次未重新复核；其中 `viewRules` 经 `ActivityRuleInfo.viewRulesMap` 传入控制器已确认，但控制器内的具体消费路径仍属未复核项。
+- **反编译工具差异**：`MiuiParsingNBIRule.parseNBIRulesFromJSON` 在 jadx 1.5.1 下的控制流还原存在缺陷（见 `.analysis/nbi/jadx-parsing-bad`）；本报告对其仅采信可直接对应的常量与 `optInt` 默认值，不采信其分支结构。`MiuiNBIController.parseActivityRule` 反编译完整、可完整复核。
+- **默认值版本差异的来源**：3.3 解析默认值 `1` 来自原始对照分析（3.3 样本未归档）；4.0 解析默认值 `0` 已由归档 `miui-services.jar` 复核。后续若复核 3.3，应补录样本构建号并保留 jar 校验哈希。
+- **行号说明**：正文引用的 smali 行号对应原始反汇编文件，归档中不含这些 smali 文件，无法直接复现行号；复核时应按「类 + 方法 + 常量值」检索。
+- **外部规则仓库（HyperNavBarRules）**：已核对 `document.md`、规则数据与脚本——`disableVersionCode`（`≤`）、`enable` / `enable31`（OR）、`dialogMode` / `popupMode`（默认 1，生成时显式写出）口径与 HyperNavBar 适配文档一致，`rules/immerse_rules.json` 未使用 `disableVersionCode` / `enable31` / `viewRules` 等高级字段；其 `nbi-reverse-engineering.md` 副本已同步为本次修订版本，并同步修正了 `hookExcluded` 等过期说明。
+
+### 9.3 修订记录
+
+| 日期 | 修订内容 |
+|---|---|
+| 2026-08-18 | 初版：OS 4 `miui-services.jar` / `miui-framework.jar` 反汇编精读。 |
+| 2026-09-27 | 新增第 8 节：HyperOS 3.3（3.0.3XX）与 4.0 差异对照。 |
+| 2026-12-27 | 重写 8.3 适配结论以匹配 3.1.0+ 当前实现（3.3 改为 Root 文件挂载、OS4 专属门禁、各强制 Hook 分支说明）；修正 `dialogMode` / `popupMode` 默认值矛盾（区分 3.3=1 / 4.0=0 并说明模块显式写出）；将 `ActivityRuleInfo` 更正为 7 张 Map 并更新 `viewRules` 状态；将 `com.miui.nbi.*`、`CompositionSamplingListener`、`SamplingListenerArgs` 契约从「推断」更新为「已复核」，并列出未归档项；修正 `isEnableNBIAllApp` 为静态字段、补充 `persist.miui.nbi_enable`；新增第 9 节证据边界与修订记录。 |
+
+---
+
+*报告生成：基于 baksmali 2.5.2 反汇编结果逐类精读；2026-12-27 修订基于 jadx 1.5.1 单类反编译复核归档 jar；所有行号对应原始 smali 文件（未归档）。*
